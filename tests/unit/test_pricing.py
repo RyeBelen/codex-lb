@@ -67,6 +67,15 @@ def test_get_pricing_for_model_gpt_5_4_alias():
 @pytest.mark.parametrize(
     ("requested_model", "canonical_model"),
     [
+        ("gpt-6.2-astra", "gpt-6.2-astra"),
+        ("gpt-6.2-astra-2026-11-18", "gpt-6.2-astra"),
+        ("gpt-6.2-sol", "gpt-6.2-sol"),
+        ("gpt-6.2-sol-2026-11-18", "gpt-6.2-sol"),
+        ("gpt-6.1-sol-2026-09-14", "gpt-6.1-sol"),
+        ("gpt-6.1-terra-2026-11-18", "gpt-6.1-terra"),
+        ("gpt-6-astra-2026-08-20", "gpt-6-astra"),
+        ("gpt-6-sol-2026-08-20", "gpt-6-sol"),
+        ("gpt-6-luna-2026-08-20", "gpt-6-luna"),
         ("gpt-5.6", "gpt-5.6-sol"),
         ("gpt-5.6-sol", "gpt-5.6-sol"),
         ("gpt-5.6-sol-2026-07-13", "gpt-5.6-sol"),
@@ -76,7 +85,7 @@ def test_get_pricing_for_model_gpt_5_4_alias():
         ("gpt-5.6-luna-2026-07-13", "gpt-5.6-luna"),
     ],
 )
-def test_get_pricing_for_model_gpt_5_6_aliases(requested_model: str, canonical_model: str) -> None:
+def test_get_pricing_for_model_frontier_aliases(requested_model: str, canonical_model: str) -> None:
     result = get_pricing_for_model(requested_model, DEFAULT_PRICING_MODELS, DEFAULT_MODEL_ALIASES)
 
     assert result == (canonical_model, DEFAULT_PRICING_MODELS[canonical_model])
@@ -230,10 +239,10 @@ def test_calculate_cost_from_usage_flex_service_tier():
 @pytest.mark.parametrize(
     ("model", "service_tier", "expected_cost"),
     [
-        ("gpt-5.6-sol", None, 30.55),
-        ("gpt-5.6-sol", "flex", 15.275),
-        ("gpt-5.6-sol", "priority", 61.1),
-        ("gpt-5.6-sol", "fast", 61.1),
+        ("gpt-5.6-sol", None, 20.44),
+        ("gpt-5.6-sol", "flex", 10.22),
+        ("gpt-5.6-sol", "priority", 40.88),
+        ("gpt-5.6-sol", "fast", 40.88),
         ("gpt-5.6-terra", None, 12.22),
         ("gpt-5.6-terra", "flex", 6.11),
         ("gpt-5.6-terra", "priority", 24.44),
@@ -263,8 +272,8 @@ def test_calculate_cost_from_usage_gpt_5_6_service_tiers(
 @pytest.mark.parametrize(
     ("model", "service_tier", "expected_cost"),
     [
-        ("gpt-5.6-sol", None, 7.05),
-        ("gpt-5.6-sol", "flex", 3.525),
+        ("gpt-5.6-sol", None, 5.04),
+        ("gpt-5.6-sol", "flex", 2.52),
         ("gpt-5.6-terra", None, 2.82),
         ("gpt-5.6-terra", "flex", 1.41),
         ("gpt-5.6-luna", None, 0.282),
@@ -290,7 +299,7 @@ def test_calculate_cost_from_usage_gpt_5_6_long_context(
 @pytest.mark.parametrize(
     ("model", "standard_input_rate", "long_context_input_rate"),
     [
-        ("gpt-5.6-sol", 5.0, 10.0),
+        ("gpt-5.6-sol", 4.0, 8.0),
         ("gpt-5.6-terra", 2.0, 4.0),
         ("gpt-5.6-luna", 0.2, 0.4),
     ],
@@ -307,6 +316,35 @@ def test_calculate_cost_from_usage_gpt_5_6_uses_272k_long_context_boundary(
 
     assert at_boundary == pytest.approx(272_000 / 1_000_000 * standard_input_rate)
     assert above_boundary == pytest.approx(272_001 / 1_000_000 * long_context_input_rate)
+
+
+@pytest.mark.parametrize(
+    ("model", "expected_cost"),
+    [
+        ("gpt-6.2-astra", 124.8),
+        ("gpt-6.2-sol", 31.2),
+        ("gpt-6-astra", 312.0),
+        ("gpt-6.1-sol", 62.4),
+    ],
+)
+def test_calculate_cost_from_usage_ultrafast(model: str, expected_cost: float) -> None:
+    usage = UsageTokens(input_tokens=200_000.0, output_tokens=1_000_000.0)
+
+    cost = calculate_cost_from_usage(usage, DEFAULT_PRICING_MODELS[model], service_tier="ultrafast")
+
+    assert cost == pytest.approx(expected_cost)
+
+
+def test_calculate_cost_from_usage_gpt_6_2_ultrafast_long_context() -> None:
+    usage = UsageTokens(input_tokens=300_000.0, output_tokens=100_000.0)
+
+    cost = calculate_cost_from_usage(
+        usage,
+        DEFAULT_PRICING_MODELS["gpt-6.2-sol"],
+        service_tier="ultrafast",
+    )
+
+    assert cost == pytest.approx(8.1)
 
 
 def test_calculate_cost_from_usage_service_tier_trims_whitespace():

@@ -23,7 +23,9 @@ Reasoning usage may be missing when the upstream terminal event does not include
 
 ## Pricing and Missing Costs
 
-codex-lb refreshes OpenAI text-token pricing hourly from models.dev. Compatible LiteLLM data supplies missing tier rates and additional models. Price lookups use the in-memory catalog; an upstream outage falls back to the last successful disk cache and bundled pricing snapshot. These amounts use API-equivalent token prices, not ChatGPT subscription credit multipliers.
+codex-lb keeps current GPT-5.6 and GPT-6 family rates from [OpenAI's API pricing documentation](https://developers.openai.com/api/docs/pricing) as the authoritative entries. It refreshes additional OpenAI text-token prices hourly from models.dev, with compatible LiteLLM data supplying missing tier rates and models. Price lookups use the in-memory catalog; an upstream outage falls back to the last successful disk cache and bundled pricing snapshot. These amounts use API-equivalent token prices, not ChatGPT subscription credit multipliers.
+
+`priority` and `fast` use Fast rates. `flex` uses published Flex rates. `ultrafast` uses the published model multiplier, including the GPT-6.2 promotional 3× multiplier through February 28, 2027 Pacific Time. Maintainers must update that entry to the documented 6× multiplier before March 1, 2027 Pacific Time. Long-context rates begin only above 272,000 input tokens.
 
 When a model's price becomes available, retained subscription requests with missing costs are repaired automatically in small batches. Their dashboard, report, account, and API-key usage aggregates are corrected in the same transaction. Existing costs, including zero, and API-key limit counters are preserved. Requests whose raw logs have already been deleted by retention cannot be reconstructed.
 

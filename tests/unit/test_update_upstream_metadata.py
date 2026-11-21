@@ -4,14 +4,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.core.usage.pricing import ModelPrice
+from app.core.usage.pricing import OFFICIAL_OPENAI_PRICING_MODELS, ModelPrice
 from app.core.usage.pricing_catalog import encode_snapshot
 from scripts import update_upstream_metadata as script
 
 
 async def test_generation_preserves_unchanged_snapshot_and_fails_before_writing_partial_data(tmp_path, monkeypatch):
     path = tmp_path / "pricing.json"
-    original = encode_snapshot({"gpt-test": ModelPrice(10, 50, 1)})
+    original = encode_snapshot({**OFFICIAL_OPENAI_PRICING_MODELS, "gpt-test": ModelPrice(10, 50, 1)})
     path.write_text(original)
     monkeypatch.setattr(script, "BUNDLE_PATH", path)
     monkeypatch.setattr(script, "ROOT", tmp_path)

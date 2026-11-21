@@ -10,6 +10,21 @@ The service SHALL refresh validated OpenAI text-token pricing from models.dev's 
 - **WHEN** a refresh discovers GPT-6 Astra and a later refresh fails
 - **THEN** subsequent requests continue using the validated Astra prices, including after restart
 
+### Requirement: Official OpenAI frontier prices are authoritative
+For GPT-5.6 and GPT-6 family models explicitly maintained from OpenAI's official API pricing documentation, the service SHALL use those documented standard, cached-input, output, Fast, Flex, long-context, and Ultrafast rates as the authoritative active catalog entries. Runtime refreshes, persisted caches, bundled snapshots, models.dev, and LiteLLM MUST NOT replace a maintained official entry with a conflicting value. Third-party catalogs MAY continue to supply validated models and compatible fields that are not in the maintained official set. Generated snapshots SHALL identify the official OpenAI pricing documentation as a source.
+
+#### Scenario: Third-party refresh conflicts with an official price
+
+- **GIVEN** the maintained official catalog defines GPT-6.2 Sol pricing
+- **WHEN** a runtime refresh supplies conflicting GPT-6.2 Sol rates
+- **THEN** the active catalog retains the official GPT-6.2 Sol entry
+- **AND** validated unrelated models from the refresh remain available
+
+#### Scenario: Offline startup recognizes a maintained frontier model
+
+- **WHEN** CodexLB starts without access to public pricing catalogs
+- **THEN** GPT-6.2 Astra, GPT-6.2 Sol, and GPT-6.1 Terra remain priced from the maintained official fallback
+
 ### Requirement: Safe missing-cost repair
 The service SHALL automatically fill only NULL costs for retained subscription request logs with sufficient token usage and recognized pricing. It SHALL skip external model-source logs and preserve non-NULL costs, including zero. Repairs SHALL execute in bounded transactions under the fold-state lock and mirror the exact cost deltas into lifetime account/key, hourly usage, quarter-hour demand, and report aggregates according to their existing filters, deduplication, dimensions, and watermark boundaries. A partial index SHALL support the bounded eligible-row scan, and PostgreSQL SHALL build that index concurrently with recovery of invalid interrupted builds. Repeated execution SHALL NOT double-count costs or rewrite request counts, token counts, or admission/limit counters. Unexpected refresh and backfill failures SHALL defer retries independently for five minutes while allowing the other operation to proceed.
 

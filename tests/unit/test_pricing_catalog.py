@@ -6,7 +6,13 @@ from dataclasses import replace
 import pytest
 
 from app.core.usage import pricing_catalog as catalog
-from app.core.usage.pricing import ModelPrice, UsageTokens, calculate_cost_from_usage, get_pricing_for_model
+from app.core.usage.pricing import (
+    OFFICIAL_OPENAI_PRICING_MODELS,
+    ModelPrice,
+    UsageTokens,
+    calculate_cost_from_usage,
+    get_pricing_for_model,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -54,6 +60,17 @@ def test_models_dev_units_context_threshold_and_priority():
 def test_invalid_source_cannot_install_prices(bad):
     with pytest.raises(ValueError):
         catalog.parse_models_dev(models_dev({"input": bad, "output": 50}))
+
+
+@pytest.mark.parametrize("multiplier", [-1, 0])
+def test_snapshot_rejects_invalid_ultrafast_multiplier(multiplier):
+    with pytest.raises(ValueError, match="ultrafast_multiplier|Ultrafast multiplier"):
+        catalog.decode_snapshot(
+            {
+                "schema_version": 1,
+                "models": {"gpt-test": {"input_per_1m": 1, "output_per_1m": 2, "ultrafast_multiplier": multiplier}},
+            }
+        )
 
 
 def test_litellm_units_and_non_openai_filter():
@@ -159,7 +176,19 @@ def test_conflicting_priority_rate_cannot_borrow_long_context_rates():
 def test_bundled_snapshot_covers_astra_without_network():
     prices = catalog.decode_snapshot(json.loads(catalog.BUNDLE_PATH.read_text()))
     assert "gpt-6-astra" in prices
-    assert get_pricing_for_model("gpt-6-astra") == ("gpt-6-astra", prices["gpt-6-astra"])
+    assert get_pricing_for_model("gpt-6-astra") == (
+        "gpt-6-astra",
+        OFFICIAL_OPENAI_PRICING_MODELS["gpt-6-astra"],
+    )
+
+
+def test_official_openai_prices_override_conflicting_refresh() -> None:
+    catalog.install_prices({"gpt-6.2-sol": ModelPrice(999, 999, 999)})
+
+    assert get_pricing_for_model("gpt-6.2-sol") == (
+        "gpt-6.2-sol",
+        OFFICIAL_OPENAI_PRICING_MODELS["gpt-6.2-sol"],
+    )
 
 
 @pytest.mark.parametrize("tier", ["priority", "flex"])

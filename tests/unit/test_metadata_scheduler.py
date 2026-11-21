@@ -10,7 +10,7 @@ import pytest
 from app.core.clients.codex_version import CodexVersionCache
 from app.core.usage import metadata_scheduler as module
 from app.core.usage import pricing_catalog as catalog
-from app.core.usage.pricing import ModelPrice, get_pricing_for_model
+from app.core.usage.pricing import OFFICIAL_OPENAI_PRICING_MODELS, ModelPrice, get_pricing_for_model
 
 
 @pytest.fixture
@@ -69,8 +69,10 @@ async def test_newer_bundle_beats_old_disk_cache(setup, monkeypatch):
     scheduler = module.MetadataRefreshScheduler()
     monkeypatch.setattr(scheduler, "_run_loop", AsyncMock())
     await scheduler.start()
-    bundled = catalog.decode_snapshot(json.loads(catalog.BUNDLE_PATH.read_text()))
-    assert get_pricing_for_model("gpt-6-astra") == ("gpt-6-astra", bundled["gpt-6-astra"])
+    assert get_pricing_for_model("gpt-6-astra") == (
+        "gpt-6-astra",
+        OFFICIAL_OPENAI_PRICING_MODELS["gpt-6-astra"],
+    )
     await scheduler.stop()
 
 

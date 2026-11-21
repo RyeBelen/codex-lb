@@ -1460,6 +1460,30 @@ Batch rates and cache-write rates MUST NOT be used without corresponding proxy r
 - **WHEN** the requested model is `gpt-5.6-luna-2026-07-13`
 - **THEN** cost accounting resolves it to the `gpt-5.6-luna` price entry
 
+### Requirement: GPT-6 usage costs use current official tier prices
+
+When computing new API-key usage, request-log, reservation, aggregate, or repairable missing cost for maintained GPT-6 family models, the system MUST use the authoritative official prices specified by the upstream-metadata capability. Canonical and dated model aliases MUST resolve to the corresponding GPT-6.2 Astra, GPT-6.2 Sol, GPT-6 Astra, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Sol, or GPT-6 Luna entry.
+
+The `priority` and `fast` aliases MUST use Fast rates. The `flex` tier MUST use Flex rates where published. The `ultrafast` tier MUST multiply the applicable standard or long-context rates by the model's published Ultrafast multiplier. Long-context prices MUST apply only above the explicit 272,000 input-token threshold. Existing non-NULL historical request costs MUST remain unchanged.
+
+#### Scenario: GPT-6.2 Sol Ultrafast uses the promotional multiplier
+
+- **GIVEN** GPT-6.2 Sol standard input/output rates are `2 / 10` USD per million tokens
+- **AND** its published Ultrafast multiplier is `3`
+- **WHEN** an Ultrafast request uses 200,000 input and one million output tokens
+- **THEN** its token cost is `$31.20`
+
+#### Scenario: GPT-6.2 Sol Ultrafast uses long-context rates
+
+- **GIVEN** GPT-6.2 Sol long-context input/output rates are `4 / 15` USD per million tokens above 272,000 input tokens
+- **WHEN** an Ultrafast request uses 300,000 input and 100,000 output tokens
+- **THEN** its token cost is `$8.10`
+
+#### Scenario: Versioned GPT-6 alias resolves to its canonical entry
+
+- **WHEN** the requested model is `gpt-6.2-astra-2026-11-18`
+- **THEN** cost accounting resolves it to the `gpt-6.2-astra` price entry
+
 ### Requirement: API key last-used tracking is write-behind and coalesced
 
 The system SHALL track `api_keys.last_used_at` through a process-local write-behind coalescer instead of writing the column inside each reservation-settlement transaction. Settlement paths MUST record the key's used-at timestamp in memory (keyed by API key id, keeping the per-key maximum), and a replica-local periodic flusher (constant 30-second interval, not leader-gated) MUST fold all pending touches into the database in a single transaction per flush. Every flushed write MUST apply monotonic greatest-wins semantics — the stored `last_used_at` is only advanced, never regressed, even when multiple replicas flush out of order (`GREATEST(coalesce(last_used_at, epoch), :new)` semantics; the dialect-portable guarded UPDATE `WHERE last_used_at IS NULL OR last_used_at < :new` is an acceptable implementation on both PostgreSQL and SQLite). Graceful shutdown MUST flush every recorded touch: the flusher's stop sequence MUST switch the coalescer to shutdown write-through mode before performing the final flush, so a touch recorded after (or concurrently with) the final flush — for example by a settlement task that outlived the shutdown drain of persistence tasks — is flushed immediately by the recording path itself instead of being parked in a pending map that no longer has a flusher. Shutdown-path flushes (the final flush and write-through flushes after it) MUST retry transient failures a bounded number of times (3 attempts with a short constant backoff); if every attempt fails, the pending touches (API key ids and their timestamps) MUST be logged at WARNING so operators can reconstruct the lost values, and the failure MUST NOT propagate to the caller. On process crash, losing at most one flush interval (~30 seconds) of `last_used_at` freshness is accepted: the column's only consumer is the dashboard API response field (`lastUsedAt`), which no routing, ordering, or enforcement logic reads, so observed staleness of up to the flush interval is a display-only effect. A failed periodic flush MUST retain the pending touches for a later flush rather than dropping them.

@@ -32,6 +32,7 @@ class ModelPrice:
     flex_long_context_input_per_1m: float | None = None
     flex_long_context_output_per_1m: float | None = None
     flex_long_context_cached_input_per_1m: float | None = None
+    ultrafast_multiplier: float | None = None
 
 
 @dataclass(frozen=True)
@@ -94,21 +95,168 @@ def _normalize_usage(usage: UsageTokens | ResponseUsage | None) -> UsageTokens |
     )
 
 
-DEFAULT_PRICING_MODELS: dict[str, ModelPrice] = {
-    "gpt-5.6-sol": ModelPrice(
-        input_per_1m=5.0,
-        cached_input_per_1m=0.5,
-        output_per_1m=30.0,
-        priority_input_per_1m=10.0,
-        priority_cached_input_per_1m=1.0,
-        priority_output_per_1m=60.0,
-        flex_input_per_1m=2.5,
-        flex_cached_input_per_1m=0.25,
-        flex_output_per_1m=15.0,
+OFFICIAL_OPENAI_PRICING_MODELS: dict[str, ModelPrice] = {
+    # https://developers.openai.com/api/docs/pricing, verified 2026-11-21.
+    # shortcut: GPT-6.2 Ultrafast is 3x through 2027-02-28 PT, update to 6x before 2027-03-01 PT.
+    "gpt-6.2-astra": ModelPrice(
+        input_per_1m=8.0,
+        cached_input_per_1m=0.4,
+        output_per_1m=40.0,
+        priority_input_per_1m=16.0,
+        priority_cached_input_per_1m=0.8,
+        priority_output_per_1m=80.0,
         long_context_threshold_tokens=272_000,
-        long_context_input_per_1m=10.0,
-        long_context_cached_input_per_1m=1.0,
-        long_context_output_per_1m=45.0,
+        long_context_input_per_1m=16.0,
+        long_context_cached_input_per_1m=0.8,
+        long_context_output_per_1m=60.0,
+        priority_long_context_input_per_1m=32.0,
+        priority_long_context_cached_input_per_1m=1.6,
+        priority_long_context_output_per_1m=120.0,
+        ultrafast_multiplier=3.0,
+    ),
+    "gpt-6.2-sol": ModelPrice(
+        input_per_1m=2.0,
+        cached_input_per_1m=0.1,
+        output_per_1m=10.0,
+        priority_input_per_1m=4.0,
+        priority_cached_input_per_1m=0.2,
+        priority_output_per_1m=20.0,
+        long_context_threshold_tokens=272_000,
+        long_context_input_per_1m=4.0,
+        long_context_cached_input_per_1m=0.2,
+        long_context_output_per_1m=15.0,
+        priority_long_context_input_per_1m=8.0,
+        priority_long_context_cached_input_per_1m=0.4,
+        priority_long_context_output_per_1m=30.0,
+        ultrafast_multiplier=3.0,
+    ),
+    "gpt-6-astra": ModelPrice(
+        input_per_1m=10.0,
+        cached_input_per_1m=1.0,
+        output_per_1m=50.0,
+        priority_input_per_1m=20.0,
+        priority_cached_input_per_1m=2.0,
+        priority_output_per_1m=100.0,
+        flex_input_per_1m=5.0,
+        flex_cached_input_per_1m=0.5,
+        flex_output_per_1m=25.0,
+        long_context_threshold_tokens=272_000,
+        long_context_input_per_1m=20.0,
+        long_context_cached_input_per_1m=2.0,
+        long_context_output_per_1m=75.0,
+        priority_long_context_input_per_1m=40.0,
+        priority_long_context_cached_input_per_1m=4.0,
+        priority_long_context_output_per_1m=150.0,
+        flex_long_context_input_per_1m=10.0,
+        flex_long_context_cached_input_per_1m=1.0,
+        flex_long_context_output_per_1m=37.5,
+        ultrafast_multiplier=6.0,
+    ),
+    "gpt-6.1-sol": ModelPrice(
+        input_per_1m=2.0,
+        cached_input_per_1m=0.1,
+        output_per_1m=10.0,
+        priority_input_per_1m=4.0,
+        priority_cached_input_per_1m=0.2,
+        priority_output_per_1m=20.0,
+        flex_input_per_1m=1.0,
+        flex_cached_input_per_1m=0.05,
+        flex_output_per_1m=5.0,
+        long_context_threshold_tokens=272_000,
+        long_context_input_per_1m=4.0,
+        long_context_cached_input_per_1m=0.2,
+        long_context_output_per_1m=15.0,
+        priority_long_context_input_per_1m=8.0,
+        priority_long_context_cached_input_per_1m=0.4,
+        priority_long_context_output_per_1m=30.0,
+        flex_long_context_input_per_1m=2.0,
+        flex_long_context_cached_input_per_1m=0.1,
+        flex_long_context_output_per_1m=7.5,
+        ultrafast_multiplier=6.0,
+    ),
+    "gpt-6.1-terra": ModelPrice(
+        input_per_1m=1.0,
+        cached_input_per_1m=0.05,
+        output_per_1m=5.0,
+        priority_input_per_1m=2.0,
+        priority_cached_input_per_1m=0.1,
+        priority_output_per_1m=10.0,
+        flex_input_per_1m=0.5,
+        flex_cached_input_per_1m=0.025,
+        flex_output_per_1m=2.5,
+        long_context_threshold_tokens=272_000,
+        long_context_input_per_1m=2.0,
+        long_context_cached_input_per_1m=0.1,
+        long_context_output_per_1m=7.5,
+        priority_long_context_input_per_1m=4.0,
+        priority_long_context_cached_input_per_1m=0.2,
+        priority_long_context_output_per_1m=15.0,
+        flex_long_context_input_per_1m=1.0,
+        flex_long_context_cached_input_per_1m=0.05,
+        flex_long_context_output_per_1m=3.75,
+    ),
+    "gpt-6-sol": ModelPrice(
+        input_per_1m=2.0,
+        cached_input_per_1m=0.2,
+        output_per_1m=10.0,
+        priority_input_per_1m=4.0,
+        priority_cached_input_per_1m=0.4,
+        priority_output_per_1m=20.0,
+        flex_input_per_1m=1.0,
+        flex_cached_input_per_1m=0.1,
+        flex_output_per_1m=5.0,
+        long_context_threshold_tokens=272_000,
+        long_context_input_per_1m=4.0,
+        long_context_cached_input_per_1m=0.4,
+        long_context_output_per_1m=15.0,
+        priority_long_context_input_per_1m=8.0,
+        priority_long_context_cached_input_per_1m=0.8,
+        priority_long_context_output_per_1m=30.0,
+        flex_long_context_input_per_1m=2.0,
+        flex_long_context_cached_input_per_1m=0.2,
+        flex_long_context_output_per_1m=7.5,
+    ),
+    "gpt-6-luna": ModelPrice(
+        input_per_1m=0.1,
+        cached_input_per_1m=0.01,
+        output_per_1m=0.5,
+        priority_input_per_1m=0.2,
+        priority_cached_input_per_1m=0.02,
+        priority_output_per_1m=1.0,
+        flex_input_per_1m=0.05,
+        flex_cached_input_per_1m=0.005,
+        flex_output_per_1m=0.25,
+        long_context_threshold_tokens=272_000,
+        long_context_input_per_1m=0.2,
+        long_context_cached_input_per_1m=0.02,
+        long_context_output_per_1m=0.75,
+        priority_long_context_input_per_1m=0.4,
+        priority_long_context_cached_input_per_1m=0.04,
+        priority_long_context_output_per_1m=1.5,
+        flex_long_context_input_per_1m=0.1,
+        flex_long_context_cached_input_per_1m=0.01,
+        flex_long_context_output_per_1m=0.375,
+    ),
+    "gpt-5.6-sol": ModelPrice(
+        input_per_1m=4.0,
+        cached_input_per_1m=0.4,
+        output_per_1m=20.0,
+        priority_input_per_1m=8.0,
+        priority_cached_input_per_1m=0.8,
+        priority_output_per_1m=40.0,
+        flex_input_per_1m=2.0,
+        flex_cached_input_per_1m=0.2,
+        flex_output_per_1m=10.0,
+        long_context_threshold_tokens=272_000,
+        long_context_input_per_1m=8.0,
+        long_context_cached_input_per_1m=0.8,
+        long_context_output_per_1m=30.0,
+        priority_long_context_input_per_1m=16.0,
+        priority_long_context_cached_input_per_1m=1.6,
+        priority_long_context_output_per_1m=60.0,
+        flex_long_context_input_per_1m=4.0,
+        flex_long_context_cached_input_per_1m=0.4,
+        flex_long_context_output_per_1m=15.0,
     ),
     "gpt-5.6-terra": ModelPrice(
         input_per_1m=2.0,
@@ -124,6 +272,12 @@ DEFAULT_PRICING_MODELS: dict[str, ModelPrice] = {
         long_context_input_per_1m=4.0,
         long_context_cached_input_per_1m=0.4,
         long_context_output_per_1m=18.0,
+        priority_long_context_input_per_1m=8.0,
+        priority_long_context_cached_input_per_1m=0.8,
+        priority_long_context_output_per_1m=36.0,
+        flex_long_context_input_per_1m=2.0,
+        flex_long_context_cached_input_per_1m=0.2,
+        flex_long_context_output_per_1m=9.0,
     ),
     "gpt-5.6-luna": ModelPrice(
         input_per_1m=0.2,
@@ -139,7 +293,17 @@ DEFAULT_PRICING_MODELS: dict[str, ModelPrice] = {
         long_context_input_per_1m=0.4,
         long_context_cached_input_per_1m=0.04,
         long_context_output_per_1m=1.8,
+        priority_long_context_input_per_1m=0.8,
+        priority_long_context_cached_input_per_1m=0.08,
+        priority_long_context_output_per_1m=3.6,
+        flex_long_context_input_per_1m=0.2,
+        flex_long_context_cached_input_per_1m=0.02,
+        flex_long_context_output_per_1m=0.9,
     ),
+}
+
+DEFAULT_PRICING_MODELS: dict[str, ModelPrice] = {
+    **OFFICIAL_OPENAI_PRICING_MODELS,
     "gpt-5.5": ModelPrice(
         input_per_1m=5.0,
         cached_input_per_1m=0.5,
@@ -330,6 +494,13 @@ DEFAULT_PRICING_MODELS: dict[str, ModelPrice] = {
 }
 
 DEFAULT_MODEL_ALIASES: dict[str, str] = {
+    "gpt-6.2-astra*": "gpt-6.2-astra",
+    "gpt-6.2-sol*": "gpt-6.2-sol",
+    "gpt-6.1-sol*": "gpt-6.1-sol",
+    "gpt-6.1-terra*": "gpt-6.1-terra",
+    "gpt-6-astra*": "gpt-6-astra",
+    "gpt-6-sol*": "gpt-6-sol",
+    "gpt-6-luna*": "gpt-6-luna",
     "gpt-5.6": "gpt-5.6-sol",
     "gpt-5.6-sol*": "gpt-5.6-sol",
     "gpt-5.6-terra*": "gpt-5.6-terra",
@@ -419,6 +590,10 @@ def _uses_flex_tier(service_tier: str | None) -> bool:
     return normalized == "flex"
 
 
+def _uses_ultrafast_tier(service_tier: str | None) -> bool:
+    return _normalize_service_tier(service_tier) == "ultrafast"
+
+
 def _normalize_service_tier(service_tier: str | None) -> str | None:
     if service_tier is None:
         return None
@@ -443,6 +618,23 @@ def _effective_rates(
     input_rate = price.input_per_1m
     cached_rate = price.cached_input_per_1m if price.cached_input_per_1m is not None else input_rate
     output_rate = price.output_per_1m
+
+    if _uses_ultrafast_tier(service_tier) and price.ultrafast_multiplier is not None:
+        if is_long_context and has_standard_long_context:
+            assert price.long_context_input_per_1m is not None
+            assert price.long_context_output_per_1m is not None
+            input_rate = price.long_context_input_per_1m
+            cached_rate = (
+                price.long_context_cached_input_per_1m
+                if price.long_context_cached_input_per_1m is not None
+                else input_rate
+            )
+            output_rate = price.long_context_output_per_1m
+        return (
+            input_rate * price.ultrafast_multiplier,
+            cached_rate * price.ultrafast_multiplier,
+            output_rate * price.ultrafast_multiplier,
+        )
 
     if is_long_context:
         tier = "priority" if _uses_priority_tier(service_tier) else "flex" if _uses_flex_tier(service_tier) else None

@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 from app.core.clients.codex_version import CodexVersionCache  # noqa: E402
 from app.core.metadata_store import write_metadata  # noqa: E402
 from app.core.types import JsonValue  # noqa: E402
+from app.core.usage.pricing import OFFICIAL_OPENAI_PRICING_MODELS  # noqa: E402
 from app.core.usage.pricing_catalog import (  # noqa: E402
     BUNDLE_PATH,
     LITELLM_URL,
@@ -40,7 +41,7 @@ async def main() -> None:
     # Generation requires both sources; never commit a degraded/partial snapshot.
     primary = parse_models_dev(await asyncio.to_thread(fetch, MODELS_DEV_URL))
     secondary = parse_litellm(await asyncio.to_thread(fetch, LITELLM_URL))
-    prices = merge_catalogs(primary, secondary)
+    prices = merge_catalogs(OFFICIAL_OPENAI_PRICING_MODELS, merge_catalogs(primary, secondary))
     version = await CodexVersionCache()._fetch_latest_version()
     if version is None:
         raise RuntimeError("No stable Codex release found")

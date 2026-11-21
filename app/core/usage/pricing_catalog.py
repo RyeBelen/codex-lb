@@ -12,9 +12,10 @@ from pathlib import Path
 import aiohttp
 
 from app.core.types import JsonValue
-from app.core.usage.pricing import DEFAULT_PRICING_MODELS, ModelPrice
+from app.core.usage.pricing import DEFAULT_PRICING_MODELS, OFFICIAL_OPENAI_PRICING_MODELS, ModelPrice
 
 logger = logging.getLogger(__name__)
+OPENAI_PRICING_URL = "https://developers.openai.com/api/docs/pricing"
 MODELS_DEV_URL = "https://models.dev/api.json"
 LITELLM_URL = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
 BUNDLE_PATH = Path(__file__).with_name("pricing_snapshot.json")
@@ -51,6 +52,8 @@ def _price(values: dict[str, float]) -> ModelPrice:
             raise ValueError("Incomplete tier prices")
         if present and "long_context_" in prefix and values.get("long_context_threshold_tokens", 0) <= 0:
             raise ValueError("Missing context threshold")
+    if "ultrafast_multiplier" in values and values["ultrafast_multiplier"] <= 0:
+        raise ValueError("Invalid Ultrafast multiplier")
     return ModelPrice(**values)
 
 
@@ -188,7 +191,7 @@ def encode_snapshot(prices: dict[str, ModelPrice]) -> str:
             {
                 "schema_version": 1,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
-                "sources": [MODELS_DEV_URL, LITELLM_URL],
+                "sources": [OPENAI_PRICING_URL, MODELS_DEV_URL, LITELLM_URL],
                 "models": {
                     model: {k: v for k, v in asdict(price).items() if v is not None}
                     for model, price in sorted(prices.items())
@@ -223,7 +226,7 @@ async def fetch_catalogs() -> dict[str, ModelPrice]:
                 catalogs.append({})
     if not any(catalogs):
         raise ValueError("All pricing sources failed")
-    return merge_catalogs(catalogs[0], catalogs[1])
+    return merge_catalogs(OFFICIAL_OPENAI_PRICING_MODELS, merge_catalogs(catalogs[0], catalogs[1]))
 
 
 _prices: dict[str, ModelPrice] | None = None
@@ -232,10 +235,11 @@ _prices: dict[str, ModelPrice] | None = None
 def get_active_prices() -> dict[str, ModelPrice]:
     global _prices
     if _prices is None:
-        _prices = {**DEFAULT_PRICING_MODELS, **decode_snapshot(json.loads(BUNDLE_PATH.read_text()))}
+        snapshot = {**DEFAULT_PRICING_MODELS, **decode_snapshot(json.loads(BUNDLE_PATH.read_text()))}
+        _prices = merge_catalogs(OFFICIAL_OPENAI_PRICING_MODELS, snapshot)
     return _prices
 
 
 def install_prices(prices: dict[str, ModelPrice]) -> None:
     global _prices
-    _prices = merge_catalogs(prices, get_active_prices())
+    _prices = merge_catalogs(OFFICIAL_OPENAI_PRICING_MODELS, merge_catalogs(prices, get_active_prices()))
