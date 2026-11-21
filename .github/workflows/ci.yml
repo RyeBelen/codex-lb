@@ -3,16 +3,16 @@ name: CI
 on:
   push:
     branches: ["main"]
-  # `edited` must stay: release-guard evidence (validation checklist + exact
-  # head SHA) is added by editing the release PR body, and CI Required only
-  # reruns for that PR via an `edited` event (scripts/guard_beta_release.py).
-  # Known cost: a body edit right after a push starts a duplicate run for the
-  # same head SHA and concurrency cancels the older one. Do NOT "fix" this by
-  # skipping edited runs for non-release PRs: skipped or all-skipped
-  # "CI Required" check runs still satisfy branch protection, so a body-only
-  # edit could mint a passing check for a red or untested head.
+  # No `edited`: a PR title/body edit (agents finalizing descriptions, review
+  # bots rewriting summaries) must not cancel the in-flight matrix and re-queue
+  # ~30 jobs for an unchanged head. The only jobs that read PR metadata are the
+  # release guards; they live in release-guards.yml, which does handle `edited`.
+  # Do NOT bring `edited` back here with `if: github.event.action != 'edited'`
+  # on the heavy jobs: skipped check runs still satisfy branch protection, so a
+  # body-only edit could mint a passing check for a red or untested head. Not
+  # triggering at all leaves the head's existing check runs authoritative.
   pull_request:
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review]
   merge_group:
 
 concurrency:
@@ -78,59 +78,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python .github/scripts/check_all_contributors.py
 
-  beta-release-guard:
-    name: Beta release guard
-    runs-on: ubuntu-24.04
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Fetch PR base branch
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: git fetch origin "${BASE_REF}:refs/remotes/origin/${BASE_REF}" --force
-
-      - name: Require validated canonical beta release PRs
-        env:
-          BASE_REF: ${{ github.base_ref || 'main' }}
-          HEAD_REF: ${{ github.head_ref }}
-        run: |
-          python -m scripts.guard_beta_release \
-            --mode pr \
-            --base-ref "origin/${BASE_REF}" \
-            --head-ref "${HEAD_REF}"
-
-  stable-release-guard:
-    name: Stable release guard
-    runs-on: ubuntu-24.04
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Fetch PR base branch
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: git fetch origin "${BASE_REF}:refs/remotes/origin/${BASE_REF}" --force
-
-      - name: Require complete release-please stable promotions
-        env:
-          BASE_REF: ${{ github.base_ref || 'main' }}
-          HEAD_REF: ${{ github.head_ref }}
-        run: |
-          python -m scripts.guard_stable_release \
-            --base-ref "origin/${BASE_REF}" \
-            --head-ref "${HEAD_REF}"
-
   openspec:
     name: OpenSpec validation
     runs-on: ubuntu-24.04
@@ -139,10 +86,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Validate canonical OpenSpec capabilities
         run: npx --yes @fission-ai/openspec@1.11.0 validate --specs
+
+      - name: Strictly validate changed OpenSpec folders
+        run: python3 .github/scripts/validate_changed_openspec.py
 
   frontend-lint:
     name: Frontend lint (eslint)
@@ -308,7 +259,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/bun.lock') }}
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           python-version: "3.13"
           enable-cache: true
@@ -336,7 +287,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           python-version: "3.13"
           enable-cache: true
@@ -358,7 +309,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           python-version: "3.13"
           enable-cache: true
@@ -383,7 +334,7 @@ jobs:
         run: rustup toolchain install 1.96.0 --profile minimal --component clippy,rustfmt
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           python-version: "3.13"
           enable-cache: true
@@ -403,13 +354,13 @@ jobs:
       - name: Check formatting, lints, tests, and release build
         run: make rust-check
 
-      - name: Run native routed wire probe
+      - name: Run native routed and SSE wire probes
         env:
           CODEX_LB_NATIVE_EGRESS_TEST_BINARY: ${{ github.workspace }}/target/debug/codex-lb-native-egress
         run: |
           uv sync --dev --frozen
           cargo build --locked -p codex-lb-egress-worker --bin codex-lb-native-egress
-          uv run pytest -q -ra tests/integration/test_native_routed_egress.py
+          uv run pytest -q -ra tests/integration/test_native_routed_egress.py tests/integration/test_native_sse_egress.py tests/integration/test_native_websocket_events.py tests/integration/test_native_usage_egress.py
 
       - name: Audit Rust dependencies and licenses
         uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25
@@ -463,7 +414,7 @@ jobs:
 
       - name: Set up uv
         if: needs.changes.outputs.backend == 'true'
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           python-version: "3.13"
           enable-cache: true
@@ -518,7 +469,7 @@ jobs:
 
       - name: Set up uv
         if: needs.changes.outputs.backend == 'true'
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           python-version: "3.13"
           enable-cache: true
@@ -616,7 +567,7 @@ jobs:
 
       - name: Set up uv
         if: needs.changes.outputs.backend == 'true'
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           python-version: "3.13"
           enable-cache: true
@@ -639,7 +590,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           python-version: "3.13"
           enable-cache: true
@@ -675,7 +626,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           python-version: "3.13"
           enable-cache: true
@@ -712,7 +663,7 @@ jobs:
             bun-1.3.14-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           python-version: "3.13"
           enable-cache: true
@@ -740,10 +691,10 @@ jobs:
           persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
 
       - name: Build Docker image
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: .
           file: Dockerfile
@@ -763,7 +714,7 @@ jobs:
           ignore-unfixed: true
 
       - name: Upload Trivy scan results to GitHub Security
-        uses: github/codeql-action/upload-sarif@cdf488f595d80d6e07e03d4674febd5ab45fa938
+        uses: github/codeql-action/upload-sarif@24c54180a607b1449ed407dd24f251e4e9147c8d
         if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         with:
           sarif_file: trivy-results.sarif
@@ -920,7 +871,7 @@ jobs:
           fi
 
       - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa
 
       - name: Build and check the flake
         run: nix flake check --print-build-logs
@@ -932,7 +883,6 @@ jobs:
     needs:
       - changes
       - contributors
-      - beta-release-guard
       - openspec
       - frontend-lint
       - frontend-typecheck

@@ -4,18 +4,27 @@ import asyncio
 import contextlib
 import errno
 import json
+import ssl
+from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock
 
 import aiohttp
+import certifi
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from websockets.asyncio.server import serve as websocket_serve
 from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosedError, InvalidHandshake, InvalidProxy, InvalidStatus
 from websockets.frames import Close
 from websockets.http11 import Response
 
+import app.core.clients.http as http_module
 import app.core.clients.proxy_websocket as proxy_websocket_module
 from app.core.clients.codex import CodexTransportError, CodexWebSocketResult
 from app.core.clients.native_egress import (
@@ -37,6 +46,13 @@ from app.core.clients.proxy_websocket import (
 )
 from app.core.upstream_proxy import ResolvedProxyEndpoint, ResolvedUpstreamRoute
 from tests.unit._proxy_test_helpers import runtime_basic_auth_url
+
+
+@pytest.fixture(autouse=True)
+def _pin_upstream_frame_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the fixed upstream frame budget to a recognisable value so the
+    connect assertions can prove the constant reaches every transport."""
+    monkeypatch.setattr(proxy_websocket_module, "MAX_SSE_EVENT_BYTES", 4321)
 
 
 def _proxy_error_code(exc: ProxyResponseError) -> str | None:
@@ -451,7 +467,6 @@ async def test_connect_responses_websocket_uses_websockets_transport(monkeypatch
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -507,7 +522,6 @@ async def test_connect_responses_websocket_prefers_native_direct_transport(monke
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -553,7 +567,6 @@ async def test_connect_live_websocket_native_direct_preserves_subprotocol_offer(
         lambda: SimpleNamespace(
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -587,7 +600,6 @@ async def test_native_direct_websocket_falls_back_only_when_helper_is_unavailabl
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -627,7 +639,6 @@ async def test_native_direct_websocket_denial_does_not_open_python_transport(mon
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -667,7 +678,6 @@ async def test_direct_websocket_network_send_and_receive_are_typed_and_rotate_wi
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -706,7 +716,6 @@ async def test_connect_responses_websocket_routed_codex_call_preserves_size_limi
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -769,7 +778,6 @@ async def test_connect_responses_websocket_wraps_native_routed_result(monkeypatc
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -807,7 +815,6 @@ async def test_connect_live_websocket_routed_call_disables_denial_replay_and_ena
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -877,7 +884,6 @@ async def test_connect_live_websocket_closes_owned_client_when_handshake_is_canc
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -927,7 +933,6 @@ async def test_connect_live_websocket_preserves_handshake_status_without_endpoin
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -974,7 +979,6 @@ async def test_connect_live_websocket_direct_invalid_status_is_credential_safe(m
         lambda: SimpleNamespace(
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -1029,7 +1033,6 @@ async def test_connect_live_websocket_redacts_generic_direct_failures(
         lambda: SimpleNamespace(
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -1063,7 +1066,6 @@ async def test_connect_responses_websocket_routed_transport_error_maps_proxy_err
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -1097,7 +1099,6 @@ async def test_connect_responses_websocket_routed_pre_dispatch_failure_carries_p
         lambda: SimpleNamespace(
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
         ),
@@ -1148,7 +1149,6 @@ async def test_connect_responses_websocket_routed_tls_verification_failure_is_no
         lambda: SimpleNamespace(
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
         ),
@@ -1202,7 +1202,6 @@ async def test_connect_responses_websocket_appends_required_beta_header(monkeypa
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -1238,7 +1237,6 @@ async def test_connect_responses_websocket_drops_http_responses_beta_and_encodin
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -1304,7 +1302,6 @@ async def test_connect_responses_websocket_maps_invalid_status(monkeypatch):
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -1350,7 +1347,6 @@ async def test_connect_responses_websocket_marks_cloudflare_challenge(monkeypatc
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )
@@ -1387,7 +1383,6 @@ async def test_connect_responses_websocket_can_opt_in_to_env_proxy(monkeypatch):
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=True,
         ),
     )
@@ -1426,7 +1421,6 @@ async def test_connect_responses_websocket_disables_proxy_when_env_proxy_is_unse
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=True,
         ),
     )
@@ -1474,7 +1468,6 @@ async def test_connect_responses_websocket_sanitizes_ws_error_payload(monkeypatc
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=True,
         ),
     )
@@ -1530,7 +1523,6 @@ async def test_connect_responses_websocket_uses_all_proxy_fallback(monkeypatch):
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=True,
         ),
     )
@@ -1573,7 +1565,6 @@ async def test_connect_responses_websocket_uses_socks_proxy_before_all_proxy(mon
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=True,
         ),
     )
@@ -1618,7 +1609,6 @@ async def test_connect_responses_websocket_uses_socks_proxy_before_https_proxy(m
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=True,
         ),
     )
@@ -1663,7 +1653,6 @@ async def test_connect_responses_websocket_normalizes_http_socks_env_proxy(monke
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=True,
         ),
     )
@@ -1706,7 +1695,6 @@ async def test_connect_responses_websocket_uses_settings_proxy_env(monkeypatch):
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=True,
         ),
     )
@@ -1750,7 +1738,6 @@ async def test_connect_responses_websocket_respects_settings_no_proxy(monkeypatc
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=True,
         ),
     )
@@ -1787,7 +1774,6 @@ async def test_connect_responses_websocket_uses_https_proxy_fallback_for_ws(monk
             upstream_base_url="http://chatgpt.local/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=True,
         ),
     )
@@ -1810,6 +1796,122 @@ async def test_connect_responses_websocket_uses_https_proxy_fallback_for_ws(monk
     kwargs = cast(dict[str, object], seen["kwargs"])
     assert seen["url"] == "ws://chatgpt.local/backend-api/codex/responses"
     assert kwargs["proxy"] == "http://127.0.0.1:7890"
+    assert "ssl" not in kwargs
+
+
+@pytest.mark.asyncio
+async def test_connect_responses_websocket_reuses_system_tls_across_client_lifecycle(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(proxy_websocket_module, "discover_native_egress_client", lambda: None)
+    # This local certificate is valid at the fixture's 2026-09-05 as-of date.
+    # A wide fixed window lets real TLS use the system clock without changing it.
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(datetime(2020, 1, 1, tzinfo=UTC))
+        .not_valid_after(datetime(2120, 1, 1, tzinfo=UTC))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=True,
+                crl_sign=True,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .sign(key, hashes.SHA256())
+    )
+    certificate_path = tmp_path / "localhost.pem"
+    certificate_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    key_path = tmp_path / "localhost.key"
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    empty_cert_dir = tmp_path / "empty-cert-dir"
+    empty_cert_dir.mkdir()
+    monkeypatch.setenv("SSL_CERT_FILE", str(certificate_path))
+    monkeypatch.setenv("SSL_CERT_DIR", str(empty_cert_dir))
+    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.load_cert_chain(certificate_path, key_path)
+    default_contexts: list[ssl.SSLContext] = []
+    create_default_context = ssl.create_default_context
+
+    def observed_default_context(*args, **kwargs):
+        context = create_default_context(*args, **kwargs)
+        default_contexts.append(context)
+        return context
+
+    monkeypatch.setattr(ssl, "create_default_context", observed_default_context)
+
+    async def upstream_handler(connection):
+        assert await connection.recv() == "hello"
+        await connection.send('{"type":"response.completed"}')
+
+    async def exchange():
+        websocket = await connect_responses_websocket({}, "access-token", None, allow_direct_egress=True)
+        try:
+            await websocket.send_text("hello")
+            message = await websocket.receive()
+            assert message.kind == "text"
+            assert message.text == '{"type":"response.completed"}'
+        finally:
+            await websocket.close()
+
+    await http_module.close_http_client()
+    try:
+        async with websocket_serve(upstream_handler, "127.0.0.1", 0, ssl=server_context) as server:
+            port = server.sockets[0].getsockname()[1]
+            settings = SimpleNamespace(
+                upstream_base_url=f"https://localhost:{port}/backend-api",
+                upstream_connect_timeout_seconds=7.0,
+                proxy_downstream_websocket_idle_timeout_seconds=120.0,
+                max_sse_event_bytes=4321,
+                upstream_websocket_trust_env=False,
+            )
+            monkeypatch.setattr(proxy_websocket_module, "get_settings", lambda: settings)
+            await http_module.init_http_client()
+            warmed_contexts = list(default_contexts)
+            await exchange()
+            await exchange()
+            await http_module.refresh_http_client()
+            await exchange()
+            assert default_contexts == warmed_contexts, "WSS opens must not rebuild default trust contexts"
+
+            settings.upstream_base_url = f"https://127.0.0.1:{port}/backend-api"
+            with pytest.raises(ProxyResponseError) as wrong_host:
+                await exchange()
+            assert isinstance(wrong_host.value.__cause__, ssl.SSLCertVerificationError)
+            assert "IP address mismatch" in str(wrong_host.value.__cause__)
+            settings.upstream_base_url = f"https://localhost:{port}/backend-api"
+
+            monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
+            await exchange()  # Trust inputs stay frozen until the full client lifecycle ends.
+            assert default_contexts == warmed_contexts
+            await http_module.close_http_client()
+            await http_module.init_http_client()
+            with pytest.raises(ProxyResponseError) as untrusted:
+                await exchange()
+            assert isinstance(untrusted.value.__cause__, ssl.SSLCertVerificationError)
+            assert "self-signed certificate" in str(untrusted.value.__cause__)
+    finally:
+        await http_module.close_http_client()
 
 
 @pytest.mark.asyncio
@@ -1846,7 +1948,6 @@ async def test_connect_responses_websocket_traverses_http_proxy_smoke(monkeypatc
                     upstream_base_url=f"http://127.0.0.1:{upstream_port}/backend-api",
                     upstream_connect_timeout_seconds=7.0,
                     proxy_downstream_websocket_idle_timeout_seconds=120.0,
-                    max_sse_event_bytes=4321,
                     upstream_websocket_trust_env=True,
                 ),
             )
@@ -1885,7 +1986,6 @@ async def test_connect_responses_websocket_ignores_cgi_http_proxy(monkeypatch):
             upstream_base_url="http://chatgpt.local/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=True,
         ),
     )
@@ -1933,7 +2033,6 @@ async def test_connect_responses_websocket_maps_generic_invalid_handshake(monkey
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=True,
         ),
     )
@@ -1973,7 +2072,6 @@ async def test_connect_responses_websocket_maps_invalid_proxy(monkeypatch, caplo
             upstream_base_url="https://chatgpt.com/backend-api",
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=True,
         ),
     )
@@ -2011,7 +2109,6 @@ async def test_connect_live_websocket_redacts_invalid_proxy_credentials(monkeypa
         lambda: SimpleNamespace(
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=True,
         ),
     )
@@ -2120,7 +2217,6 @@ def live_websocket_connect(monkeypatch):
         lambda: SimpleNamespace(
             upstream_connect_timeout_seconds=7.0,
             proxy_downstream_websocket_idle_timeout_seconds=120.0,
-            max_sse_event_bytes=4321,
             upstream_websocket_trust_env=False,
         ),
     )

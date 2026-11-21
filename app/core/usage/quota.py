@@ -21,7 +21,9 @@ def apply_usage_quota(
     infer_status_from_usage: bool = True,
     infer_primary_status_from_usage: bool | None = None,
     infer_secondary_status_from_usage: bool | None = None,
+    now: float | None = None,
 ) -> tuple[AccountStatus, float | None, float | None]:
+    now = time.time() if now is None else now
     used_percent = primary_used
     reset_at = runtime_reset
     infer_primary_status = (
@@ -37,13 +39,17 @@ def apply_usage_quota(
     if secondary_used is not None:
         if secondary_used >= 100.0:
             used_percent = 100.0
-            if infer_secondary_status:
+            if status == AccountStatus.QUOTA_EXCEEDED or infer_secondary_status:
                 if secondary_reset is not None:
                     reset_at = secondary_reset
+                elif reset_at is not None and reset_at <= now:
+                    # Exhaustion without a reset cannot expire through an
+                    # older fallback deadline in foreground selection.
+                    reset_at = None
                 status = AccountStatus.QUOTA_EXCEEDED
                 return status, used_percent, reset_at
         if status == AccountStatus.QUOTA_EXCEEDED:
-            if runtime_reset and runtime_reset > time.time():
+            if runtime_reset and runtime_reset > now:
                 reset_at = runtime_reset
             else:
                 status = AccountStatus.ACTIVE
@@ -58,11 +64,11 @@ def apply_usage_quota(
                 if primary_reset is not None:
                     reset_at = primary_reset
                 else:
-                    reset_at = _fallback_primary_reset(primary_window_minutes) or reset_at
+                    reset_at = _fallback_primary_reset(primary_window_minutes, now=now) or reset_at
                 status = AccountStatus.RATE_LIMITED
                 return status, used_percent, reset_at
         if status == AccountStatus.RATE_LIMITED:
-            if runtime_reset and runtime_reset > time.time():
+            if runtime_reset and runtime_reset > now:
                 reset_at = runtime_reset
             else:
                 status = AccountStatus.ACTIVE
@@ -74,7 +80,7 @@ def apply_usage_quota(
         # account rate-limited indefinitely. Callers that cannot tie the
         # sample to a reset deadline or post-block evidence must preserve
         # the block themselves.
-        if runtime_reset and runtime_reset > time.time():
+        if runtime_reset and runtime_reset > now:
             reset_at = runtime_reset
         else:
             status = AccountStatus.ACTIVE
@@ -83,8 +89,8 @@ def apply_usage_quota(
     return status, used_percent, reset_at
 
 
-def _fallback_primary_reset(primary_window_minutes: int | None) -> float | None:
+def _fallback_primary_reset(primary_window_minutes: int | None, *, now: float) -> float | None:
     window_minutes = primary_window_minutes or usage_core.default_window_minutes("primary")
     if not window_minutes:
         return None
-    return time.time() + float(window_minutes) * 60.0
+    return now + float(window_minutes) * 60.0

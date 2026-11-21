@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -102,11 +101,10 @@ async def test_scheduler_discovery_runs_without_subscription_registry_and_on_eac
         async def run_if_leader(self, fn):
             return await fn()
 
-    monkeypatch.setattr(scheduler_module, "get_settings", lambda: SimpleNamespace(model_registry_enabled=False))
     monkeypatch.setattr(scheduler_module, "refresh_source_catalogs", refresh)
     monkeypatch.setattr(scheduler_module, "AccountsRepository", subscription)
     monkeypatch.setattr(scheduler_module, "_get_leader_election", Leader)
-    scheduler = scheduler_module.build_model_refresh_scheduler()
+    scheduler = scheduler_module.ModelRefreshScheduler(300, True, refresh_subscription_models=False)
     assert scheduler.enabled and scheduler.interval_seconds == 300
     monkeypatch.setattr(scheduler, "interval_seconds", 0.01)
     await scheduler.start()

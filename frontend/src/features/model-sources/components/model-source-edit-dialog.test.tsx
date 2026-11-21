@@ -171,8 +171,9 @@ describe("ModelSourceEditDialog", () => {
 
     expect(screen.getByRole("dialog")).toHaveClass(
       "max-h-[calc(100dvh-2rem)]",
-      "overflow-y-auto",
+      "overflow-clip",
     );
+    expect(screen.getByTestId("model-source-edit-scroll-region")).toHaveClass("overflow-y-auto");
     expect(await screen.findByRole("checkbox", { name: /Personal sk-safe-one/ })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: /Unavailable API key \(key_deleted\)/ })).toBeChecked();
 

@@ -31,9 +31,7 @@ class ModelSourcesRepository:
         result = await self._session.execute(select(ApiKey.id).where(ApiKey.id.in_(ids)))
         return set(ids) - set(result.scalars())
 
-    async def _first_accessible_source(
-        self, stmt: Select[tuple[ModelSource]], api_key_id: str | None
-    ) -> ModelSource | None:
+    async def _first_accessible_source(self, stmt: Select[ModelSource], api_key_id: str | None) -> ModelSource | None:
         # ponytail: scan matching sources; use indexed grants if candidate catalogs become large.
         result = await self._session.execute(stmt)
         return next((source for source in result.scalars() if source_allows_api_key(source, api_key_id)), None)

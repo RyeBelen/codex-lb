@@ -56,6 +56,22 @@ def test_aiohttp_proxy_kwargs_reject_socks_credentials(scheme: str) -> None:
         endpoint.aiohttp_proxy_kwargs()
 
 
+def test_http_credentials_are_flagged_but_usable() -> None:
+    endpoint = ResolvedProxyEndpoint("ep_1", "http", "proxy.test", 8080, "u", "p")
+
+    assert endpoint.plaintext_credentials is True
+    assert endpoint.proxy_url == "http://u:p@proxy.test:8080"
+    assert endpoint.proxy_url_without_credentials == "http://proxy.test:8080"
+    kwargs = endpoint.aiohttp_proxy_kwargs()
+    assert "@" not in kwargs["proxy"]
+    assert kwargs["proxy_headers"]["Proxy-Authorization"].startswith("Basic ")
+
+
+def test_https_credentials_are_not_flagged_as_plaintext() -> None:
+    assert _credentialed_endpoint().plaintext_credentials is False
+    assert ResolvedProxyEndpoint("ep_1", "http", "proxy.test", 8080).plaintext_credentials is False
+
+
 def test_aiohttp_proxy_kwargs_reject_colon_in_username() -> None:
     endpoint = ResolvedProxyEndpoint("ep_1", "https", "proxy.test", 8080, "user:name", "p")
 

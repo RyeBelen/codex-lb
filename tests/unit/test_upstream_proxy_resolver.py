@@ -164,6 +164,49 @@ def test_resolver_rejects_credentials_on_socks_proxy(scheme: str) -> None:
     assert exc_info.value.reason == "plaintext_proxy_credentials_forbidden"
 
 
+def test_resolver_warns_once_for_http_proxy_credentials(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.core.upstream_proxy import resolver as resolver_module
+
+    monkeypatch.setattr(resolver_module, "_PLAINTEXT_CREDENTIAL_WARNINGS_EMITTED", set())
+    encryptor = _encryptor()
+    endpoint = ProxyEndpoint(
+        id="plaintext-http",
+        name="plaintext",
+        scheme="http",
+        host="proxy.test",
+        port=8080,
+        username="user",
+        password_encrypted=encryptor.encrypt("secret"),
+    )
+
+    with caplog.at_level("WARNING", logger="app.core.upstream_proxy.resolver"):
+        resolved = resolve_proxy_endpoint(endpoint, encryptor=encryptor)
+        resolve_proxy_endpoint(endpoint, encryptor=encryptor)
+
+    assert resolved.plaintext_credentials is True
+    warnings = [record for record in caplog.records if "plaintext" in record.getMessage()]
+    assert len(warnings) == 1
+    assert "secret" not in warnings[0].getMessage()
+    assert "user" not in warnings[0].getMessage().split("proxy in plaintext")[0].replace("plaintext-", "")
+
+
+def test_resolver_https_credentials_are_not_flagged_as_plaintext() -> None:
+    encryptor = _encryptor()
+    endpoint = ProxyEndpoint(
+        id="tls",
+        name="tls",
+        scheme="https",
+        host="proxy.test",
+        port=8443,
+        username="user",
+        password_encrypted=encryptor.encrypt("secret"),
+    )
+
+    assert resolve_proxy_endpoint(endpoint, encryptor=encryptor).plaintext_credentials is False
+
+
 def test_resolver_rejects_colon_in_proxy_username() -> None:
     # RFC 7617 Basic credentials cannot carry a colon in the user-id; aiohttp's
     # encode_basic_auth raises, so fail closed at resolution instead.

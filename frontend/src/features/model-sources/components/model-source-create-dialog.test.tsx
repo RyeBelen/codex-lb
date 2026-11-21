@@ -57,8 +57,9 @@ describe("ModelSourceCreateDialog", () => {
 
     expect(screen.getByRole("dialog")).toHaveClass(
       "max-h-[calc(100dvh-2rem)]",
-      "overflow-y-auto",
+      "overflow-clip",
     );
+    expect(screen.getByTestId("model-source-create-scroll-region")).toHaveClass("overflow-y-auto");
     await user.type(screen.getByLabelText("Name"), "Local source");
     await user.type(screen.getByLabelText("Base URL"), "https://local.example/v1");
     await user.type(screen.getByLabelText("Models"), "local-model");

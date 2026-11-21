@@ -9,6 +9,8 @@ from app.core.auth.totp import build_otpauth_uri, generate_totp_secret, verify_t
 
 pytestmark = pytest.mark.unit
 
+TEST_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+
 
 def test_generate_totp_secret_is_valid_base32() -> None:
     secret = generate_totp_secret()
@@ -20,7 +22,7 @@ def test_generate_totp_secret_is_valid_base32() -> None:
 
 
 def test_verify_totp_blocks_replayed_time_step() -> None:
-    secret = "JBSWY3DPEHPK3PXP"
+    secret = TEST_SECRET
     epoch = 1_700_000_000
     code = pyotp.TOTP(secret).at(epoch)
 
@@ -40,7 +42,7 @@ def test_verify_totp_blocks_replayed_time_step() -> None:
 
 
 def test_build_otpauth_uri_contains_issuer_and_account() -> None:
-    uri = build_otpauth_uri("JBSWY3DPEHPK3PXP", account_name="dashboard", issuer="codex-lb")
+    uri = build_otpauth_uri(TEST_SECRET, account_name="dashboard", issuer="codex-lb")
     assert uri.startswith("otpauth://totp/")
     assert "issuer=codex-lb" in uri
-    assert "secret=JBSWY3DPEHPK3PXP" in uri
+    assert f"secret={TEST_SECRET}" in uri

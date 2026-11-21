@@ -11,13 +11,17 @@ import { server } from "@/test/mocks/server";
 function setup(restricted = false, apiKeyIds: string[] = [], readOnly = false, loadError = false) {
   let policy = { accountId: "acc", restricted, apiKeyIds };
   const saved: unknown[] = [];
+  let keyRequests = 0;
   server.use(
     http.get("/api/accounts/acc/api-key-access", () => loadError
       ? new HttpResponse(null, { status: 500 }) : HttpResponse.json(policy)),
-    http.get("/api/api-keys/", () => HttpResponse.json([
-      createApiKey({ id: "one", name: "Personal", keyPrefix: "sk-clb-personal" }),
-      createApiKey({ id: "two", name: "Shared clients", keyPrefix: "sk-clb-clients" }),
-    ])),
+    http.get("/api/api-keys/", () => {
+      keyRequests += 1;
+      return HttpResponse.json([
+        createApiKey({ id: "one", name: "Personal", keyPrefix: "sk-clb-personal" }),
+        createApiKey({ id: "two", name: "Shared clients", keyPrefix: "sk-clb-clients" }),
+      ]);
+    }),
     http.put("/api/accounts/acc/api-key-access", async ({ request }) => {
       const body = await request.json() as typeof policy;
       saved.push(body);
@@ -29,7 +33,7 @@ function setup(restricted = false, apiKeyIds: string[] = [], readOnly = false, l
   const view = render(<QueryClientProvider client={client}>
     <AccountAccess accountId="acc" readOnly={readOnly} busy={false} />
   </QueryClientProvider>);
-  return { ...view, saved, client };
+  return { ...view, saved, client, keyRequests: () => keyRequests };
 }
 
 describe("AccountAccess", () => {
@@ -80,10 +84,11 @@ describe("AccountAccess", () => {
   });
 
   it("disables every control for read-only viewers", async () => {
-    setup(true, ["one"], true);
+    const { keyRequests } = setup(true, ["one"], true);
     expect(await screen.findByRole("combobox", { name: "API key access mode" })).toBeDisabled();
     for (const checkbox of screen.getAllByRole("checkbox")) expect(checkbox).toBeDisabled();
     expect(screen.getByRole("button", { name: "Save account access" })).toBeDisabled();
+    expect(keyRequests()).toBe(0);
   });
 
   it("does not offer defaults when loading the policy fails", async () => {

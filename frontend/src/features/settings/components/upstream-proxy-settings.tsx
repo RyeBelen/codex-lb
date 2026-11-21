@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Boxes, Network, Plus, Server } from "lucide-react";
+import { Boxes, CheckCircle2, Loader2, Network, Plus, Server, TriangleAlert, XCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,8 @@ export type UpstreamProxySettingsProps = {
   admin: UpstreamProxyAdmin;
   busy: boolean;
   onSaveSettings: (payload: SettingsUpdateRequest) => Promise<void>;
+  /** Endpoint creation is a security setting (`POST …/endpoints` needs `security:write`). */
+  canCreateEndpoint?: boolean;
   onCreateEndpoint: (payload: UpstreamProxyEndpointCreateRequest) => Promise<unknown>;
   onUpdateEndpoint: (endpointId: string, payload: UpstreamProxyEndpointCreateRequest) => Promise<unknown>;
   onDeleteEndpoint: (endpointId: string) => Promise<unknown>;
@@ -37,6 +39,7 @@ export function UpstreamProxySettings({
   admin,
   busy,
   onSaveSettings,
+  canCreateEndpoint = true,
   onCreateEndpoint,
   onUpdateEndpoint,
   onDeleteEndpoint,
@@ -51,7 +54,9 @@ export function UpstreamProxySettings({
   const [testingEndpointId, setTestingEndpointId] = useState<string | null>(null);
   const [editingEndpoint, setEditingEndpoint] = useState<UpstreamProxyEndpoint | null>(null);
   const [editingPool, setEditingPool] = useState<UpstreamProxyPool | null>(null);
-  const [endpointTestResult, setEndpointTestResult] = useState<UpstreamProxyEndpointTestResponse | null>(null);
+  const [endpointTestResults, setEndpointTestResults] = useState<Record<string, UpstreamProxyEndpointTestResponse>>(
+    {},
+  );
 
   const hasEndpoints = admin.endpoints.length > 0;
   const hasPools = admin.pools.length > 0;
@@ -63,7 +68,7 @@ export function UpstreamProxySettings({
     setTestingEndpointId(endpointId);
     try {
       const result = await onTestEndpoint(endpointId);
-      setEndpointTestResult(result);
+      setEndpointTestResults((current) => ({ ...current, [endpointId]: result }));
     } catch {
       // The mutation reports the error as a toast.
     } finally {
@@ -129,10 +134,9 @@ export function UpstreamProxySettings({
             type="button"
             size="sm"
             className="h-8 gap-1.5 text-xs"
-            disabled={busy}
+            disabled={busy || !canCreateEndpoint}
             onClick={() => {
               setEditingEndpoint(null);
-              setEndpointTestResult(null);
               endpointDialog.show();
             }}
           >
@@ -166,27 +170,78 @@ export function UpstreamProxySettings({
             </div>
             <div className="mt-2 space-y-1.5">
               {hasEndpoints ? (
-                admin.endpoints.map((endpoint) => (
-                  <div key={endpoint.id} className="rounded-md bg-muted/50 px-2.5 py-1.5 text-xs">
-                    <Button
-                      type="button"
-                      variant="link"
-                      className="h-auto p-0 text-xs font-medium"
-                      disabled={busy}
-                      onClick={() => {
-                        setEditingEndpoint(endpoint);
-                        setEndpointTestResult(null);
-                        endpointDialog.show();
-                      }}
-                    >
-                      {endpoint.name}
-                    </Button>
-                    <span className="text-muted-foreground">
-                      {" "}· {endpoint.scheme}://{endpoint.username ? `${endpoint.username}@` : ""}
-                      {endpoint.host}:{endpoint.port}
-                    </span>
-                  </div>
-                ))
+                admin.endpoints.map((endpoint) => {
+                  const result = endpointTestResults[endpoint.id];
+                  return (
+                    <div key={endpoint.id} className="space-y-1 rounded-md bg-muted/50 px-2.5 py-1.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="min-w-0">
+                          <Button
+                            type="button"
+                            variant="link"
+                            className="h-auto p-0 text-xs font-medium"
+                            disabled={busy}
+                            onClick={() => {
+                              setEditingEndpoint(endpoint);
+                              endpointDialog.show();
+                            }}
+                          >
+                            {endpoint.name}
+                          </Button>
+                          <span className="text-muted-foreground">
+                            {" "}
+                            · {endpoint.scheme}://{endpoint.username ? `${endpoint.username}@` : ""}
+                            {endpoint.host}:{endpoint.port}
+                          </span>
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 shrink-0 px-2 text-xs"
+                          disabled={busy || testingEndpointId !== null}
+                          onClick={() => void testEndpoint(endpoint.id)}
+                        >
+                          {testingEndpointId === endpoint.id ? (
+                            <Loader2 className="mr-1 h-3 w-3 animate-spin" aria-hidden="true" />
+                          ) : null}
+	                          {t("upstreamProxy.actions.test")}
+                        </Button>
+                      </div>
+                      {endpoint.plaintextCredentials ? (
+                        <div
+                          role="note"
+                          className="flex items-start gap-1 text-amber-600 dark:text-amber-500"
+                          data-testid={`proxy-endpoint-plaintext-warning-${endpoint.id}`}
+                        >
+                          <TriangleAlert className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>{t("upstreamProxy.endpoints.plaintextCredentials", { scheme: endpoint.scheme })}</span>
+                        </div>
+                      ) : null}
+                      {result ? (
+                        <div
+                          className={
+                            result.ok
+                              ? "flex items-center gap-1 text-emerald-600"
+                              : "flex items-center gap-1 text-destructive"
+                          }
+                        >
+                          {result.ok ? (
+                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                          ) : (
+                            <XCircle className="h-3 w-3" aria-hidden="true" />
+                          )}
+                          <span>
+	                            {result.ok ? t("upstreamProxy.endpoints.connectionOk") : t("upstreamProxy.endpoints.connectionFailed")}
+                            {result.statusCode ? ` · HTTP ${result.statusCode}` : ""}
+                            {result.elapsedMs !== null && result.elapsedMs !== undefined ? ` · ${result.elapsedMs}ms` : ""}
+                            {!result.ok && result.error ? ` · ${result.error}` : ""}
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })
               ) : (
 	                <p className="text-xs text-muted-foreground">{t("upstreamProxy.endpoints.empty")}</p>
               )}
@@ -237,7 +292,7 @@ export function UpstreamProxySettings({
         open={endpointDialog.open}
         busy={busy}
         endpoint={editingEndpoint}
-        testResult={endpointTestResult?.endpointId === editingEndpoint?.id ? endpointTestResult : null}
+        testResult={editingEndpoint ? (endpointTestResults[editingEndpoint.id] ?? null) : null}
         testing={testingEndpointId === editingEndpoint?.id}
         onOpenChange={endpointDialog.onOpenChange}
         onSubmit={(payload) =>

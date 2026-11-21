@@ -19,19 +19,19 @@ export function AccountAccess({ accountId, readOnly, busy }: {
     queryKey: ["accounts", "api-key-access", accountId],
     queryFn: () => getAccountAccess(accountId),
   });
-  const keys = useQuery({ queryKey: ["api-keys", "list"], queryFn: listApiKeys });
+  const keys = useQuery({ queryKey: ["api-keys", "list"], queryFn: listApiKeys, enabled: !readOnly });
 
   return (
     <section aria-label="Account API key access" className="min-w-0 rounded-lg border bg-muted/30 p-4">
       <h3 className="text-sm font-semibold">API key access</h3>
       <p className="mt-1 text-xs text-muted-foreground">Reserve this account for selected API keys.</p>
-      {policy.isError || keys.isError ? (
+      {policy.isError || (!readOnly && keys.isError) ? (
         <p role="alert" className="mt-3 text-sm text-destructive">Unable to load account access settings.</p>
-      ) : policy.data && keys.data ? (
+      ) : policy.data && (readOnly || keys.data) ? (
         <AccountAccessForm
           key={JSON.stringify(policy.data)}
           policy={policy.data}
-          apiKeys={keys.data}
+          apiKeys={keys.data ?? []}
           disabled={readOnly || busy}
         />
       ) : <p role="status" className="mt-3 text-sm text-muted-foreground">Loading account access...</p>}

@@ -326,3 +326,114 @@ integrity error that aborts the remainder of a planning tick.
 - **WHEN** one decision's idempotency key was concurrently inserted by another
   writer
 - **THEN** the tick continues logging the remaining accounts' decisions
+
+### Requirement: Warmup cancellation preserves measured API-key usage
+
+When a warmup probe has returned exact token usage for an owned API-key reservation, warmup execution SHALL finish reservation finalization with those measured counts before propagating caller cancellation. It MUST NOT replace a completed probe's known usage with a zero-usage failure settlement.
+
+Cancellation before the warmup probe returns measured usage SHALL continue to
+fail the owned reservation with zero usage. Deferred cancellation during
+finalization of already measured usage MUST propagate before request logging,
+warmup-effect recording, or decision completion.
+
+#### Scenario: Cancellation during finalization preserves measured usage
+
+- **GIVEN** a warmup probe returns 7 input, 3 output, and 2 cached input tokens
+- **AND** reservation finalization has started with those counts
+- **WHEN** caller cancellation arrives before finalization returns
+- **THEN** finalization completes exactly once with 7/3/2
+- **AND** no failed zero-usage settlement is applied
+- **AND** cancellation propagates after finalization
+- **AND** no success log or executed decision status is written
+
+#### Scenario: Cancellation before usage remains a zero-usage failure
+
+- **GIVEN** an API-key reservation exists for a warmup
+- **WHEN** cancellation arrives before the probe returns usage
+- **THEN** the reservation is failed with zero token counts
+- **AND** caller cancellation propagates
+
+### Requirement: Planner demand history is reduced per slot inside the database
+
+The quota planner SHALL obtain its demand-forecast history as demand units
+already summed per `(slot_epoch, request_kind)` by the database, not as one
+row per legacy demand grain (`slot`, `account`, `api_key`, `model`,
+`reasoning_effort`, `request_kind`, `status`). The per-row demand-unit formula
+(the maximum of token, cost, and request units with non-negative clamps) MUST
+be applied per legacy-grain row before the per-slot sum, so the reduced result
+equals the Python reduction of the exact-grain rows for any watermark
+position. The folded rollup segment and the un-folded raw tail MUST keep the
+existing watermark-consistent partition. A planner tick MUST log its duration
+so a slow tick is attributable from logs alone.
+
+#### Scenario: A tick over a long history returns a bounded row set
+
+- **GIVEN** 28 days of demand history at the legacy grain across many
+  accounts, keys, models, and efforts
+- **WHEN** the planner tick loads demand history
+- **THEN** the number of rows materialized in the process is bounded by slots
+  times request kinds, independent of how many accounts, keys, models, or
+  efforts produced traffic
+
+#### Scenario: Reduced history equals the exact-grain reduction
+
+- **GIVEN** the same window read as exact-grain bins and as per-slot units
+- **WHEN** both are reduced to demand units per slot
+- **THEN** the per-slot totals agree within floating-point tolerance for the
+  epoch watermark, a mid-history watermark, the full target watermark, and the
+  raw-degraded state after the operator escape hatch
+
+#### Scenario: Tick duration is observable
+
+- **GIVEN** a replica that ran a planner tick as leader
+- **WHEN** the tick completes
+- **THEN** the replica logs the tick duration in milliseconds
+
+### Requirement: Quota planner timezone settings are validated safely
+
+The quota planner settings API MUST trim and validate every non-empty timezone
+update using the supported timezone database before persisting any settings from
+the request. Unknown or malformed timezone keys MUST return HTTP 400 with the
+dashboard error code `invalid_quota_planner`, leaving the stored settings unchanged.
+Omitted, null, or whitespace-only timezone updates MUST retain the stored value.
+Forecasting and routing MUST use the existing UTC fallback for already stored
+unknown or malformed timezone keys without raising a timezone lookup exception.
+
+#### Scenario: Invalid update leaves settings unchanged
+
+- **GIVEN** the planner has valid saved settings
+- **WHEN** a settings update includes `/Europe/Stockholm` or an unknown timezone
+- **THEN** the API returns HTTP 400 with code `invalid_quota_planner`
+- **AND** none of the settings from the rejected request are persisted
+
+#### Scenario: Valid and omitted timezone updates retain compatibility
+
+- **WHEN** an operator saves ` Europe/Stockholm `
+- **THEN** the API stores `Europe/Stockholm`
+- **AND** subsequent omitted, null, or blank timezone updates retain that value
+
+#### Scenario: Legacy malformed timezone does not interrupt planning
+
+- **GIVEN** a previously stored timezone contains a malformed key
+- **WHEN** forecast or cold-account routing costs are evaluated
+- **THEN** the evaluation uses UTC and completes without a timezone lookup exception
+- **AND** the stored key remains available for operator correction
+
+### Requirement: Working-hour updates contain valid clock times
+
+The quota planner settings API MUST reject supplied working-hour times unless
+they use ASCII `HH:MM` format with hours from 00 through 23 and minutes from
+00 through 59. An invalid update MUST NOT persist any accompanying changes.
+Omitted or null times MUST retain their existing values. Reading legacy
+settings MUST remain possible, and the existing scheduler fallback for legacy
+malformed times MUST remain available.
+
+#### Scenario: Impossible clock time does not change settings
+
+- **WHEN** an operator supplies `99:99`, `24:00`, or `12:60` with another setting
+- **THEN** the API returns a validation error and no setting changes
+
+#### Scenario: Boundary clock times are accepted
+
+- **WHEN** an operator supplies `00:00` and `23:59`
+- **THEN** both values are saved and returned unchanged

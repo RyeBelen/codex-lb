@@ -7,12 +7,15 @@ from app.db.sqlite_utils import normalize_sqlite_url
 
 def to_sync_database_url(database_url: str) -> str:
     database_url = normalize_sqlite_url(database_url)
+    if database_url.startswith("sqlite+aiosqlite:"):
+        return "sqlite:" + database_url.removeprefix("sqlite+aiosqlite:")
+    if database_url.startswith("sqlite:"):
+        return database_url
+
     parsed = make_url(database_url)
     driver = parsed.drivername
 
-    if driver == "sqlite+aiosqlite":
-        parsed = parsed.set(drivername="sqlite")
-    elif driver == "postgresql+asyncpg":
+    if driver == "postgresql+asyncpg":
         parsed = parsed.set(drivername="postgresql+psycopg")
 
     return parsed.render_as_string(hide_password=False)
